@@ -52,6 +52,7 @@ section.div { justify-content:center; align-items:center; gap:44px; padding:128p
 #stage > section { position:absolute; inset:0; width:1920px; height:1080px; box-sizing:border-box; overflow:hidden; opacity:0; visibility:hidden; transition:opacity .3s ease, visibility 0s .3s; }
 #stage > section.on { opacity:1; visibility:visible; transition:opacity .3s ease; }
 #stage.jump *, #stage.jump > section { transition:none !important; }
+#stage.glide { transition:transform .25s ease; }
 #stage img { -webkit-user-drag:none; pointer-events:none; }
 /* 聚光燈 */
 #spot { --x:50vw; --y:50vh; --r:180px; position:fixed; inset:0; z-index:5; pointer-events:none; opacity:0; transition:opacity .2s ease; background:rgba(0,0,0,.62); -webkit-backdrop-filter:blur(5px); backdrop-filter:blur(5px);
@@ -237,7 +238,8 @@ body.spot #spot { opacity:1; }
 <dt>→　空白鍵</dt><dd>下一個重點／下一頁</dd>
 <dt>←</dt><dd>上一步</dd>
 <dt>點滑鼠</dt><dd>開關聚光燈</dd>
-<dt>滾輪</dt><dd>調整光圈大小</dd>
+<dt>Z　滑鼠右鍵</dt><dd>放大游標所指的地方／還原</dd>
+<dt>滾輪</dt><dd>調整光圈大小或放大倍率</dd>
 <dt>H</dt><dd>再看一次這個說明</dd>
 </dl>
 </div>
@@ -254,12 +256,23 @@ const slides = [...stage.children].map(el => {
   });
   return { el, steps: [...groups.keys()].sort((a, b) => a - b).map(n => groups.get(n)) };
 });
-let page = 0, step = 0, radius = 180;
+let page = 0, step = 0, radius = 180, zoom = 1, level = 2, mx = innerWidth / 2, my = innerHeight / 2;
 
 function fit() {
   const s = Math.min(innerWidth / 1920, innerHeight / 1080);
-  stage.style.transform = `scale(${s}) translate(-50%, -50%)`;
+  // 放大時，游標所指的內容留在原位，四周往外推
+  const dx = (mx - innerWidth / 2) * (1 - zoom), dy = (my - innerHeight / 2) * (1 - zoom);
+  stage.style.transform = `translate(${dx}px, ${dy}px) scale(${s * zoom}) translate(-50%, -50%)`;
 }
+let gliding;
+function glide() {
+  stage.classList.add('glide');
+  clearTimeout(gliding);
+  gliding = setTimeout(() => stage.classList.remove('glide'), 260);
+  fit();
+}
+function toggleZoom() { zoom = zoom > 1 ? 1 : level; glide(); }
+function setLevel(d) { zoom = level = Math.max(1.25, Math.min(4, level + d)); fit(); }
 function draw(instant) {
   stage.classList.toggle('jump', !!instant);
   slides.forEach((s, i) => {
@@ -269,15 +282,16 @@ function draw(instant) {
   if (instant) { void stage.offsetWidth; stage.classList.remove('jump'); }
   try { sessionStorage.setItem('ta-spot', page + ',' + step); } catch {}
 }
+function unzoom() { if (zoom > 1) { zoom = 1; fit(); } }
 function next() {
   if (step < slides[page].steps.length) step++;
-  else if (page < slides.length - 1) { page++; step = 0; }
+  else if (page < slides.length - 1) { page++; step = 0; unzoom(); }
   else return;
   draw();
 }
 function prev() {
   if (step > 0) step--;
-  else if (page > 0) { page--; step = slides[page].steps.length; }
+  else if (page > 0) { page--; step = slides[page].steps.length; unzoom(); }
   else return;
   draw();
 }
@@ -289,6 +303,8 @@ let idle;
 function move(e) {
   spot.style.setProperty('--x', e.clientX + 'px');
   spot.style.setProperty('--y', e.clientY + 'px');
+  mx = e.clientX; my = e.clientY;
+  if (zoom > 1) fit();
   body.classList.remove('idle');
   clearTimeout(idle);
   idle = setTimeout(() => body.classList.add('idle'), 2000);
@@ -301,9 +317,16 @@ addEventListener('click', e => {
   move(e);
   body.classList.toggle('spot');
 });
+addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (!start.hidden) return;
+  move(e);
+  toggleZoom();
+});
 addEventListener('wheel', e => {
   e.preventDefault();
   if (body.classList.contains('spot')) size(Math.max(-40, Math.min(40, -e.deltaY * .4)));
+  else if (zoom > 1) setLevel(Math.max(-.2, Math.min(.2, -e.deltaY * .004)));
 }, { passive: false });
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -312,10 +335,11 @@ addEventListener('keydown', e => {
   if (!start.hidden) { start.hidden = true; e.preventDefault(); return; }
   if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown' || k === ' ' || k === 'Enter') next();
   else if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp' || k === 'Backspace') prev();
-  else if (k === 'Home') { page = step = 0; draw(true); }
-  else if (k === 'End') { page = slides.length - 1; step = slides[page].steps.length; draw(true); }
+  else if (k === 'Home') { page = step = 0; unzoom(); draw(true); }
+  else if (k === 'End') { page = slides.length - 1; step = slides[page].steps.length; unzoom(); draw(true); }
   else if (e.code === 'KeyH') { start.hidden = false; }
-  else if (k === 'Escape') body.classList.remove('spot');
+  else if (e.code === 'KeyZ') toggleZoom();
+  else if (k === 'Escape') { body.classList.remove('spot'); if (zoom > 1) toggleZoom(); }
   else if (k === '+' || k === '=') size(20);
   else if (k === '-') size(-20);
   else return;
